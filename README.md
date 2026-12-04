@@ -13,6 +13,8 @@
 | 测试 | `tests/` | 47 个用例，数据库用例全部跑在 PostgreSQL 16 上 |
 | 证据 | `evidence/` | 迁移、漂移检查、测试与环境信息的原始输出 |
 
+`alembic check` 的零漂移结论额外做了库内核对：`evidence/alembic_check_with_trigger.log` 在 `pg_trigger` / `pg_proc` 里数到 raw_text 触发器与函数各 1 个后复跑 check，末行仍是 `No new upgrade operations detected.`；downgrade 后两者计数归零。
+
 ## 2. 运行环境与依赖
 
 实测环境：Python 3.11.9、SQLAlchemy 2.0.36、Alembic 1.14.0、psycopg 3.2.3、pytest 8.4.2、PostgreSQL 16.16。
@@ -156,6 +158,8 @@ erDiagram
 1. ORM 层：`app/models/transcript.py` 给 `IpSegment.raw_text` 注册了 `set` 事件，对已持久化对象的二次赋值直接抛 `ImmutableFieldError`；`Session.before_flush` 再检查一次脏对象，防止绕过属性事件。
 2. 数据库层：迁移创建 `trg_ip_segments_raw_text_immutable` 触发器，任何改变 `raw_text` 的 UPDATE 都会以 `ip_segments.raw_text is immutable` 失败，覆盖批处理、报表等绕过 ORM 的写入。
 
+触发器只是 ORM 事件之外的第二道防线：日常写入在 ORM 层赋值瞬间就被拒，触发器只兜住绕过 ORM 的批量 UPDATE，不参与查询路径，也不承担读性能职责。
+
 首次写入（INSERT）与写入相同值不受限制；`text`、`speaker_id`、`edited` 等字段照常可改。
 
 ## 8. `validate_timeline(segments)`
@@ -172,6 +176,8 @@ erDiagram
 | 相邻重叠有上限 | `overlap_exceeds_limit` | `prev.end_ms - cur.start_ms > 200` 才报；200 ms 通过 |
 
 留白不构成错误：`prev.end_ms < cur.start_ms` 时重叠量为负值，属正常时间轴。0–2000 接 2100–4000 实测 `ok=True`、`max_overlap_ms=0`、无 issue；只有后一段真正倒退（`start_ms` 小于前一段 `start_ms`）才报 `time_reversed`。
+
+留白合法是设计规则，不是漏判：`time_reversed` 只在 `cur.start_ms < prev.start_ms` 时触发，留白时重叠量为负值，不进入任何 issue 分支；离线用例 `CASE=normal_gap_legal ok=True max_overlap_ms=0 codes=-` 就是这条规则的实测。
 
 返回 `TimelineReport(ok, segment_count, max_overlap_ms, issues)`，`issues` 里每项带 `code`、`seq`、`detail`，`as_dict()` 可直接作为接口响应。`validate_timeline_or_raise` 在失败时抛 `TimelineValidationError` 并携带同一份报告。
 
@@ -198,6 +204,8 @@ python scripts/check_environment.py
 ```
 
 预期输出要点：`upgrade` 打印 `Running upgrade  -> b1da10c9c535, create ip transcript tables`；`alembic check` 打印 `No new upgrade operations detected.`；`pytest` 末行 `47 passed`。
+
+`alembic check` 走 autogenerate 的 `compare_metadata`，比较范围是 SQLAlchemy metadata 与库中的表、列、约束、索引；触发器与 plpgsql 函数不在比较集合内，所以它们存在不会造成漂移。`evidence/alembic_check_with_trigger.log` 把这条结论做实：先在库里数到 `trg_ip_segments_raw_text_immutable` 与 `ip_segments_raw_text_immutable()` 各 1 个，再跑 check，末行仍为 `No new upgrade operations detected.`；downgrade base 后两者计数归零，再 upgrade 恢复 1/1。
 
 ### 离线自检（无需数据库）
 
@@ -231,9 +239,10 @@ OFFLINE RESULT: PASS
 | 迁移升级 | `Running upgrade  -> b1da10c9c535`，退出码 0 | `evidence/alembic_upgrade.log` |
 | 迁移回滚 | `Running downgrade b1da10c9c535 ->`，退出码 0，四张表与触发器函数全部删除 | `evidence/alembic_downgrade.log` |
 | 漂移检查 | `No new upgrade operations detected.`，退出码 0 | `evidence/alembic_check.log` |
+| 漂移检查（触发器/函数计数 1/1 时） | `No new upgrade operations detected.`，退出码 0；downgrade 后两项计数 0/0，再 upgrade 恢复 1/1 | `evidence/alembic_check_with_trigger.log` |
 | 版本状态 | 升级前后均为 `b1da10c9c535 (head)` | `evidence/alembic_current_before.log`、`evidence/alembic_current_after.log` |
 | 离线自检 | `OFFLINE RESULT: PASS`，退出码 0（不连数据库） | `evidence/offline_check.log` |
-| 测试 | `47 passed in 60.34s`，退出码 0 | `evidence/pytest.log` |
+| 测试 | `47 passed in 25.57s`，退出码 0 | `evidence/pytest.log` |
 | 环境 | Python 3.11.9 / SQLAlchemy 2.0.36 / Alembic 1.14.0 / psycopg 3.2.3 / PostgreSQL 16.16 | `evidence/environment.log` |
 
 测试覆盖：迁移与可逆性 11 项（含 4 项参数化的审计列检查）、数据库约束 11 项（含默认值与软删除）、时间轴校验 17 项、raw_text 不可变 8 项。
@@ -251,6 +260,7 @@ evidence/alembic_current_before.log  升级前的版本状态
 evidence/alembic_downgrade.log       回滚到空 schema 的输出
 evidence/alembic_upgrade.log         从空 schema 升级到 head 的输出
 evidence/alembic_check.log           零漂移检查输出
+evidence/alembic_check_with_trigger.log  触发器/函数在库（1/1）时的零漂移检查与往返计数
 evidence/alembic_current_after.log   升级后的版本状态
 evidence/offline_check.log           离线自检（AC3 判据 + AC4 ORM 拒绝）输出与退出码
 evidence/pytest.log                  47 个用例的逐条结果

@@ -1,0 +1,50 @@
+# 2266 / AC1: alembic check reports zero drift while the custom plpgsql trigger and function exist.
+# Why this is the right check: Alembic autogenerate compares SQLAlchemy metadata (tables, columns,
+# constraints, indexes) with the live catalog; triggers and plpgsql functions are outside that
+# comparison, so their presence cannot create a diff. These counts prove they are really there.
+
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+EXIT=0
+
+$ psycopg: after upgrade head
+  SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_ip_segments_raw_text_immutable';  -- 1
+  SELECT count(*) FROM pg_proc    WHERE proname = 'ip_segments_raw_text_immutable';  -- 1
+  database=clawhunt_2266 server_version=16.16
+
+$ python -m alembic check
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+EXIT=0
+
+$ python -m alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade b1da10c9c535 -> , create ip transcript tables
+EXIT=0
+
+$ psycopg: after downgrade base
+  SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_ip_segments_raw_text_immutable';  -- 0
+  SELECT count(*) FROM pg_proc    WHERE proname = 'ip_segments_raw_text_immutable';  -- 0
+  database=clawhunt_2266 server_version=16.16
+
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> b1da10c9c535, create ip transcript tables
+EXIT=0
+
+$ psycopg: after re-upgrade head
+  SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_ip_segments_raw_text_immutable';  -- 1
+  SELECT count(*) FROM pg_proc    WHERE proname = 'ip_segments_raw_text_immutable';  -- 1
+  database=clawhunt_2266 server_version=16.16
+
+$ python -m alembic check
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+EXIT=0
+
+RESULT: PASS - trigger/function present (1/1) and alembic check reports zero drift; downgrade drops both (0/0).
