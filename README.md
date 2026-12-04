@@ -51,6 +51,8 @@ tests/
   test_raw_text_immutable.py raw_text 不可更新
 scripts/
   check_environment.py 打印工具链与数据库版本
+examples/
+  offline_check.py    离线自检：AC3 五组判据 + AC4 的 ORM 层拒绝，不连数据库
 evidence/             原始输出日志
 ```
 
@@ -166,8 +168,10 @@ erDiagram
 | 起始非负 | `start_negative` | `start_ms >= 0` |
 | 单段自洽 | `start_not_before_end` | `start_ms < end_ms` |
 | seq 唯一 | `duplicate_seq` | 同一 seq 只出现一次 |
-| 时间不倒退 | `time_reversed` | 后一段的 `start_ms` 不小于前一段 |
-| 相邻重叠有上限 | `overlap_exceeds_limit` | 相邻重叠 `prev.end_ms - cur.start_ms <= 200` |
+| 时间不倒退 | `time_reversed` | `cur.start_ms < prev.start_ms` 才报；留白（gap）合法 |
+| 相邻重叠有上限 | `overlap_exceeds_limit` | `prev.end_ms - cur.start_ms > 200` 才报；200 ms 通过 |
+
+留白不构成错误：`prev.end_ms < cur.start_ms` 时重叠量为负值，属正常时间轴。0–2000 接 2100–4000 实测 `ok=True`、`max_overlap_ms=0`、无 issue；只有后一段真正倒退（`start_ms` 小于前一段 `start_ms`）才报 `time_reversed`。
 
 返回 `TimelineReport(ok, segment_count, max_overlap_ms, issues)`，`issues` 里每项带 `code`、`seq`、`detail`，`as_dict()` 可直接作为接口响应。`validate_timeline_or_raise` 在失败时抛 `TimelineValidationError` 并携带同一份报告。
 
@@ -195,9 +199,32 @@ python scripts/check_environment.py
 
 预期输出要点：`upgrade` 打印 `Running upgrade  -> b1da10c9c535, create ip transcript tables`；`alembic check` 打印 `No new upgrade operations detected.`；`pytest` 末行 `47 passed`。
 
+### 离线自检（无需数据库）
+
+`examples/offline_check.py` 只依赖标准库与仓库内代码，不连数据库，用来在评审环境里快速复核 AC3 的时间轴判据与 AC4 的 ORM 层拒绝：
+
+```powershell
+python examples/offline_check.py
+```
+
+预期输出（逐组 `CASE=... ok=... max_overlap_ms=... codes=...`，末行固定）：
+
+```text
+CASE=normal_gap_legal ok=True max_overlap_ms=0 codes=-
+CASE=overlap_250 ok=False max_overlap_ms=250 codes=overlap_exceeds_limit
+CASE=time_reversed ok=False max_overlap_ms=0 codes=time_reversed
+CASE=overlap_200_exact ok=True max_overlap_ms=200 codes=-
+CASE=overlap_201 ok=False max_overlap_ms=201 codes=overlap_exceeds_limit
+AC4 ORM immutability: PASS (...)
+AC4 ORM same-value reassignment: PASS (no error)
+OFFLINE RESULT: PASS
+```
+
+任一用例与预期不符即打印 `EXPECTED ...` 并以退出码 1 结束。数据库层（`ck_ip_segments_start_before_end` 与 raw_text 触发器）无法离线证明，仍需 PostgreSQL 16 上的 `python -m pytest -v`。
+
 ## 10. 实测结果
 
-以下结果均在 PostgreSQL 16.16 实例上现场跑出，原始输出见 `evidence/`：
+以下结果除「离线自检」一行外，均在 PostgreSQL 16.16 实例上现场跑出，原始输出见 `evidence/`：
 
 | 项目 | 实测 | 证据 |
 | --- | --- | --- |
@@ -205,7 +232,8 @@ python scripts/check_environment.py
 | 迁移回滚 | `Running downgrade b1da10c9c535 ->`，退出码 0，四张表与触发器函数全部删除 | `evidence/alembic_downgrade.log` |
 | 漂移检查 | `No new upgrade operations detected.`，退出码 0 | `evidence/alembic_check.log` |
 | 版本状态 | 升级前后均为 `b1da10c9c535 (head)` | `evidence/alembic_current_before.log`、`evidence/alembic_current_after.log` |
-| 测试 | `47 passed in 69.02s`，退出码 0 | `evidence/pytest.log` |
+| 离线自检 | `OFFLINE RESULT: PASS`，退出码 0（不连数据库） | `evidence/offline_check.log` |
+| 测试 | `47 passed in 60.34s`，退出码 0 | `evidence/pytest.log` |
 | 环境 | Python 3.11.9 / SQLAlchemy 2.0.36 / Alembic 1.14.0 / psycopg 3.2.3 / PostgreSQL 16.16 | `evidence/environment.log` |
 
 测试覆盖：迁移与可逆性 11 项（含 4 项参数化的审计列检查）、数据库约束 11 项（含默认值与软删除）、时间轴校验 17 项、raw_text 不可变 8 项。
@@ -224,6 +252,7 @@ evidence/alembic_downgrade.log       回滚到空 schema 的输出
 evidence/alembic_upgrade.log         从空 schema 升级到 head 的输出
 evidence/alembic_check.log           零漂移检查输出
 evidence/alembic_current_after.log   升级后的版本状态
+evidence/offline_check.log           离线自检（AC3 判据 + AC4 ORM 拒绝）输出与退出码
 evidence/pytest.log                  47 个用例的逐条结果
 evidence/environment.log             工具链与数据库版本
 ```
