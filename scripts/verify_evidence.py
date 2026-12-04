@@ -68,16 +68,22 @@ def _codes_text(codes: tuple[str, ...]) -> str:
 def check_ac3(out: Output, log_lines: set[str]) -> int:
     failures = 0
     out('AC3 recompute (app/services/timeline.py):')
-    for name, rows, _ok, _overlap, _codes in _load_cases():
+    for name, rows, expected_ok, expected_overlap, expected_codes in _load_cases():
         segments = [
             {'seq': seq, 'start_ms': start_ms, 'end_ms': end_ms}
             for seq, start_ms, end_ms in rows
         ]
         report = validate_timeline(segments)
-        rendered = (
-            f'CASE={name} ok={report.ok} '
-            f'max_overlap_ms={report.max_overlap_ms} codes={_codes_text(report.codes)}'
+        expect = (
+            f'ok={expected_ok},max_overlap_ms={expected_overlap},'
+            f'codes={_codes_text(expected_codes)}'
         )
+        actual = (
+            f'ok={report.ok},max_overlap_ms={report.max_overlap_ms},'
+            f'codes={_codes_text(report.codes)}'
+        )
+        result = 'PASS' if expect == actual else 'FAIL'
+        rendered = f'CASE={name} EXPECT={expect} ACTUAL={actual} RESULT={result}'
         matched = rendered in log_lines
         out(f'{rendered} LOG_MATCH={"OK" if matched else "FAIL"}')
         if not matched:

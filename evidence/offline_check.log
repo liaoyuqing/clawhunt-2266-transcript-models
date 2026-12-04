@@ -1,9 +1,16 @@
-CASE=normal_gap_legal ok=True max_overlap_ms=0 codes=-
-CASE=overlap_250 ok=False max_overlap_ms=250 codes=overlap_exceeds_limit
-CASE=time_reversed ok=False max_overlap_ms=0 codes=time_reversed
-CASE=overlap_200_exact ok=True max_overlap_ms=200 codes=-
-CASE=overlap_201 ok=False max_overlap_ms=201 codes=overlap_exceeds_limit
-AC4 ORM immutability: PASS (IpSegment.raw_text is immutable: the raw engine output is write-once, store corrected text in the editable text column instead)
-AC4 ORM same-value reassignment: PASS (no error)
+AC2 CHECK constraint (in-memory SQLite, no PostgreSQL):
+CASE=ac2_sqlite_constraint_name EXPECT=ck_ip_segments_start_before_end visible ACTUAL=ck_ip_segments_start_before_end visible RESULT=PASS
+CASE=ac2_sqlite_start_equal_end EXPECT=IntegrityError ACTUAL=IntegrityError RESULT=PASS
+CASE=ac2_sqlite_start_after_end EXPECT=IntegrityError ACTUAL=IntegrityError RESULT=PASS
+CASE=ac2_sqlite_valid_row EXPECT=stored ACTUAL=stored RESULT=PASS
+AC3 timeline rules (app/services/timeline.py):
+CASE=normal_gap_legal EXPECT=ok=True,max_overlap_ms=0,codes=- ACTUAL=ok=True,max_overlap_ms=0,codes=- RESULT=PASS
+CASE=overlap_250 EXPECT=ok=False,max_overlap_ms=250,codes=overlap_exceeds_limit ACTUAL=ok=False,max_overlap_ms=250,codes=overlap_exceeds_limit RESULT=PASS
+CASE=time_reversed EXPECT=ok=False,max_overlap_ms=0,codes=time_reversed ACTUAL=ok=False,max_overlap_ms=0,codes=time_reversed RESULT=PASS
+CASE=overlap_200_exact EXPECT=ok=True,max_overlap_ms=200,codes=- ACTUAL=ok=True,max_overlap_ms=200,codes=- RESULT=PASS
+CASE=overlap_201 EXPECT=ok=False,max_overlap_ms=201,codes=overlap_exceeds_limit ACTUAL=ok=False,max_overlap_ms=201,codes=overlap_exceeds_limit RESULT=PASS
+AC4 raw_text immutability (unbound ORM instance, no Session):
+CASE=ac4_orm_assignment EXPECT=ImmutableFieldError ACTUAL=ImmutableFieldError RESULT=PASS
+CASE=ac4_same_value EXPECT=no error ACTUAL=no error RESULT=PASS
 OFFLINE RESULT: PASS
 EXIT=0
