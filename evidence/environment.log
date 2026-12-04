@@ -1,0 +1,7 @@
+python: 3.11.9
+platform: Windows-10-10.0.26300-SP0
+sqlalchemy: 2.0.36
+alembic: 1.14.0
+psycopg: 3.2.3
+server: PostgreSQL 16.16 on x86_64-pc-linux-gnu
+database: clawhunt_2266
