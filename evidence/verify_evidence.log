@@ -1,0 +1,19 @@
+AC3 recompute (app/services/timeline.py):
+CASE=normal_gap_legal ok=True max_overlap_ms=0 codes=- LOG_MATCH=OK
+CASE=overlap_250 ok=False max_overlap_ms=250 codes=overlap_exceeds_limit LOG_MATCH=OK
+CASE=time_reversed ok=False max_overlap_ms=0 codes=time_reversed LOG_MATCH=OK
+CASE=overlap_200_exact ok=True max_overlap_ms=200 codes=- LOG_MATCH=OK
+CASE=overlap_201 ok=False max_overlap_ms=201 codes=overlap_exceeds_limit LOG_MATCH=OK
+AC4 ORM check (unbound instance, no Session):
+ORM_CASE=PASS
+Evidence manifest (sha256):
+OK evidence/alembic_check.log
+OK evidence/alembic_check_with_trigger.log
+OK evidence/alembic_current_after.log
+OK evidence/alembic_current_before.log
+OK evidence/alembic_downgrade.log
+OK evidence/alembic_upgrade.log
+OK evidence/environment.log
+OK evidence/offline_check.log
+OK evidence/pytest.log
+EVIDENCE VERIFY: PASS

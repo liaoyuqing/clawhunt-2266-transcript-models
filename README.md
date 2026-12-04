@@ -15,6 +15,8 @@
 
 `alembic check` 的零漂移结论额外做了库内核对：`evidence/alembic_check_with_trigger.log` 在 `pg_trigger` / `pg_proc` 里数到 raw_text 触发器与函数各 1 个后复跑 check，末行仍是 `No new upgrade operations detected.`；downgrade 后两者计数归零。
 
+证据本身可用 `python scripts/verify_evidence.py` 离线复算：用 `app/services/timeline.py` 重算 AC3 五组用例并与 `evidence/offline_check.log` 逐字比对、用未绑定 Session 的 ORM 实例复现 AC4、对 `evidence/*.log` 逐一核对 `evidence/MANIFEST.sha256`，末行 `EVIDENCE VERIFY: PASS`。
+
 ## 2. 运行环境与依赖
 
 实测环境：Python 3.11.9、SQLAlchemy 2.0.36、Alembic 1.14.0、psycopg 3.2.3、pytest 8.4.2、PostgreSQL 16.16。
@@ -53,9 +55,11 @@ tests/
   test_raw_text_immutable.py raw_text 不可更新
 scripts/
   check_environment.py 打印工具链与数据库版本
+  verify_evidence.py   离线复算 AC3/AC4 并校验证据清单 sha256
+  make_manifest.py     重新生成 evidence/MANIFEST.sha256
 examples/
   offline_check.py    离线自检：AC3 五组判据 + AC4 的 ORM 层拒绝，不连数据库
-evidence/             原始输出日志
+evidence/             原始输出日志、MANIFEST.sha256 与复算日志
 ```
 
 ## 4. 表关系
@@ -162,6 +166,8 @@ erDiagram
 
 首次写入（INSERT）与写入相同值不受限制；`text`、`speaker_id`、`edited` 等字段照常可改。
 
+这个拒绝不需要持久化对象或 Session：SQLAlchemy 在类定义时完成 mapper instrumentation，`IpSegment()` 实例化后第一次赋值成功、再赋不同值即抛 `ImmutableFieldError`，数据库只参与持久化。`scripts/verify_evidence.py` 用未绑定 Session 的实例复算并打印 `ORM_CASE=PASS`。
+
 ## 8. `validate_timeline(segments)`
 
 输入可以是 ORM 对象、数据类或字典，只要有 `seq`、`start_ms`、`end_ms`。函数内部先按 `seq` 排序，再依次检查：
@@ -230,9 +236,23 @@ OFFLINE RESULT: PASS
 
 任一用例与预期不符即打印 `EXPECTED ...` 并以退出码 1 结束。数据库层（`ck_ip_segments_start_before_end` 与 raw_text 触发器）无法离线证明，仍需 PostgreSQL 16 上的 `python -m pytest -v`。
 
+### 证据复算（无需数据库）
+
+`scripts/verify_evidence.py` 把「正文数字 = 仓库代码 = 日志」变成可执行检查，同样不连数据库：
+
+1. AC3：用 `app/services/timeline.py` 直接重算 `examples/offline_check.py` 的五组用例，逐组打印 `CASE=... ok=... max_overlap_ms=... codes=... LOG_MATCH=OK`，与 `evidence/offline_check.log` 对应行逐字比对；
+2. AC4：在未绑定 Session 的 `IpSegment` 实例上验证 `raw_text` 改值抛 `ImmutableFieldError`、同值重写不抛，打印 `ORM_CASE=PASS`；
+3. 完整性：对 `evidence/*.log` 计算 sha256，与 `evidence/MANIFEST.sha256` 逐行比对，打印 `OK evidence/...`。
+
+```powershell
+python scripts/verify_evidence.py
+```
+
+末行 `EVIDENCE VERIFY: PASS`、退出码 0；输出保存为 `evidence/verify_evidence.log`。日志内容变更后，用 `python scripts/make_manifest.py` 重新生成清单（`verify_evidence.log` 是复算输出本身，不参与哈希）。
+
 ## 10. 实测结果
 
-以下结果除「离线自检」一行外，均在 PostgreSQL 16.16 实例上现场跑出，原始输出见 `evidence/`：
+以下结果除「离线自检」「证据复算」两行外，均在 PostgreSQL 16.16 实例上现场跑出，原始输出见 `evidence/`：
 
 | 项目 | 实测 | 证据 |
 | --- | --- | --- |
@@ -242,7 +262,8 @@ OFFLINE RESULT: PASS
 | 漂移检查（触发器/函数计数 1/1 时） | `No new upgrade operations detected.`，退出码 0；downgrade 后两项计数 0/0，再 upgrade 恢复 1/1 | `evidence/alembic_check_with_trigger.log` |
 | 版本状态 | 升级前后均为 `b1da10c9c535 (head)` | `evidence/alembic_current_before.log`、`evidence/alembic_current_after.log` |
 | 离线自检 | `OFFLINE RESULT: PASS`，退出码 0（不连数据库） | `evidence/offline_check.log` |
-| 测试 | `47 passed in 25.57s`，退出码 0 | `evidence/pytest.log` |
+| 证据复算 | `EVIDENCE VERIFY: PASS`，退出码 0（不连数据库）；AC3 五组重算与日志逐字一致、AC4 ORM 拒绝复现、9 个日志 sha256 全部 OK | `evidence/verify_evidence.log`、`evidence/MANIFEST.sha256` |
+| 测试 | `47 passed in 61.78s`，退出码 0 | `evidence/pytest.log` |
 | 环境 | Python 3.11.9 / SQLAlchemy 2.0.36 / Alembic 1.14.0 / psycopg 3.2.3 / PostgreSQL 16.16 | `evidence/environment.log` |
 
 测试覆盖：迁移与可逆性 11 项（含 4 项参数化的审计列检查）、数据库约束 11 项（含默认值与软删除）、时间轴校验 17 项、raw_text 不可变 8 项。
@@ -263,6 +284,8 @@ evidence/alembic_check.log           零漂移检查输出
 evidence/alembic_check_with_trigger.log  触发器/函数在库（1/1）时的零漂移检查与往返计数
 evidence/alembic_current_after.log   升级后的版本状态
 evidence/offline_check.log           离线自检（AC3 判据 + AC4 ORM 拒绝）输出与退出码
+evidence/verify_evidence.log         证据复算：AC3 重算比对、AC4 ORM 复现、MANIFEST 校验
+evidence/MANIFEST.sha256             除 verify_evidence.log 外全部证据日志的 sha256
 evidence/pytest.log                  47 个用例的逐条结果
 evidence/environment.log             工具链与数据库版本
 ```

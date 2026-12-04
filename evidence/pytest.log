@@ -58,5 +58,5 @@ tests/test_validate_timeline.py::test_or_raise_returns_report_when_valid PASSED 
 tests/test_validate_timeline.py::test_or_raise_raises_with_the_report_when_invalid PASSED [ 97%]
 tests/test_validate_timeline.py::test_report_serialises_for_api_responses PASSED [100%]
 
-============================= 47 passed in 25.57s =============================
+======================== 47 passed in 61.78s (0:01:01) ========================
 EXIT=0
